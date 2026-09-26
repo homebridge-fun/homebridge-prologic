@@ -6,6 +6,77 @@ sidecar consumes over Tailscale. This is the write-reliability fix: direct
 serial + `latency_timer=1` gives **100% keypress landing** vs ~60% over the old
 TCP/WiFi bridge.
 
+## Spring restart (after the winter shutdown)
+
+The system spends the off-season powered down. Two things went wrong this past
+season that are much cheaper to check *before* anything else than to diagnose
+afterwards, so work through this in order.
+
+**1. Inspect the pad's enclosure before powering up.** Water got into the
+outdoor box once and tripped the GFCI, taking the pad offline. Check the seal,
+the cable glands and for condensation inside. Power up only once it's dry.
+
+**2. Check Tailscale on BOTH machines before debugging anything else.** Node
+keys expire — 180 days by default — and a winter powered off can easily cross
+that line. An expired key looks exactly like a network fault: the sidecar
+can't reach the pad, `ping` fails, and nothing points at Tailscale. This
+season's 45-hour outage was a different Tailscale-side problem (MagicDNS
+switched off) that looked the same and got the pad investigated twice before
+anyone checked the hop.
+
+On the **PAD**, then on the **HOP**:
+
+```bash
+tailscale status | head -5
+tailscale ip -4
+```
+
+If either shows as logged out or expired, re-authenticate it:
+
+```bash
+sudo tailscale up
+```
+
+To stop this recurring on these two always-on machines, disable key expiry for
+each in the Tailscale admin console: **Machines → the machine's `…` menu →
+Disable key expiry.**
+
+**3. Confirm MagicDNS resolves from the hop.** On the **HOP**:
+
+```bash
+getent hosts <pad-host>
+curl -s -m 8 "http://<pad-host>:8899/health"; echo
+```
+
+If `getent` prints nothing, `sudo tailscale set --accept-dns=true`. (If the
+DNS watchdog from 0.10.2 is installed, it repairs this on its own within
+~10 minutes — `sudo journalctl -t hop-dnswatch -n 20` shows whether it did.)
+
+**4. Confirm the pad is reading the panel.** On the **PAD**:
+
+```bash
+systemctl is-active pool-bridge
+curl -s -m 5 "http://$(tailscale ip -4 | head -1):8899/state" \
+  | python3 -c "import sys,json,time; d=json.load(sys.stdin); print('lcd:', repr(d.get('lcd'))); print('age_s:', round(time.time()-d['ts'],1) if d.get('ts') else 'n/a')"
+```
+
+`age_s` should be a few seconds and `lcd` should show real panel text. Then the
+cockpit should leave "connecting" and HomeKit tiles should populate.
+
+### Work parked over the winter
+
+Left unmerged on purpose at the end of the 2026 season, because the system was
+already offline and none of it could be tested live:
+
+| Branch | What | Before merging |
+|---|---|---|
+| `claude/ci-hardening` | Least-privilege CI token, Dependabot, shellcheck, pinned CI installs, job timeouts. Also carries this checklist. | CI already green; nothing to test on hardware |
+| `claude/offline-alert-sensor` | **Pad Health Notification** — a contact sensor so HomeKit can push when the pad is unreachable | Enable it, turn on its notifications in the Home app, then `sudo systemctl stop pool-bridge` on the pad and confirm the push actually arrives. An alarm you haven't seen fire is an assumption. |
+| `claude/tier1-design` | Design doc for a sidecar-free "direct mode" | Undecided. Two findings to fold in first: switching modes unregisters accessories and destroys your Home layout, and `reconcileBackend` assumes a sidecar exists. |
+
+Merge with `deploy/merge-to-main.sh <branch>`, which fetches first and merges
+the ref that was actually pushed.
+
 ## Re-image from scratch (disaster recovery)
 
 1. Flash **Raspberry Pi OS Lite**, boot headless, enable SSH, set hostname `pool`.
