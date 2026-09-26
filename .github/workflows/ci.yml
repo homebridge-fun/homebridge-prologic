@@ -22,6 +22,15 @@ on:
   # workflow itself, or to re-check a branch without pushing an empty commit).
   workflow_dispatch:
 
+# Least privilege for every job's GITHUB_TOKEN. Without this block the token
+# inherits the repository default, which on older repos is read/write across
+# contents, packages, issues and more -- while every job here only ever reads.
+# It matters most for pull_request runs from forks, and for any compromised
+# dependency executing during `npm ci` / `pip install`: it can only do what
+# this token can. A job that genuinely needs more should ask for it locally.
+permissions:
+  contents: read
+
 # A newer push to the same branch cancels the older run — no point burning
 # minutes on a commit that's already been superseded.
 concurrency:
@@ -32,6 +41,9 @@ jobs:
   plugin:
     name: Plugin — Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    # Every job gets one. Without it a hung step burns up to six hours of
+    # runner time before GitHub kills it; these all finish in about a minute.
+    timeout-minutes: 10
     strategy:
       # Don't cancel the other Node versions when one fails; knowing whether a
       # break is version-specific is most of the diagnosis.
@@ -60,9 +72,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      # `npm audit` was clean when this was added, but nothing re-checked it.
+      # High and above only -- low/moderate advisories in dev tooling would
+      # otherwise turn the build red over things that never ship.
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
   sidecar:
     name: Sidecar — Python ${{ matrix.python }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +93,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: sidecar/requirements-ci.txt
 
       # Zero-dependency syntax check: catches a syntax error or a bad f-string
       # in the sidecar/bridge before it reaches the Pi, without needing Flask,
@@ -91,11 +112,33 @@ jobs:
 
       # Unit tests for the pure LCD-frame parsers -- the layer where almost
       # every bug this project has shipped has lived. No hardware needed.
+      # -c pins every package to sidecar/requirements-ci.txt, so CI is
+      # reproducible: a new pytest or Flask release cannot change the result
+      # without a visible commit (a Dependabot PR) changing that file.
       - name: Install test dependencies
-        run: pip install -r sidecar/requirements-dev.txt
+        run: pip install -r sidecar/requirements-dev.txt -c sidecar/requirements-ci.txt
 
       - name: Tests
         run: python -m pytest sidecar/tests -q
+
+  shell:
+    name: Shell scripts (shellcheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 18 scripts, most run as root on the hop or the pad, none previously
+    # checked -- and deploy/deploy.sh has already shipped one real bug. Was
+    # backlog 1.6, deferred only because it couldn't be confirmed green
+    # locally; it is (at info level, not just warning). shellcheck ships on
+    # the ubuntu runner image, so nothing to install.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: |
+          shellcheck --version | head -2
+          shellcheck -S warning \
+            deploy/*.sh sidecar/install.sh \
+            githooks/pre-commit githooks/pre-push
 
   merge-freshness:
     name: Merges on main include what was pushed
@@ -104,6 +147,7 @@ jobs:
     # they cannot be the only line of defence.
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,6 +175,7 @@ jobs:
     # agreed -- and every other job passed. Only the tag knew better.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 

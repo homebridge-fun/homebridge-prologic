@@ -1,0 +1,23 @@
+# Exact versions CI installs, applied with `pip install -c`. CI only.
+#
+# requirements*.txt keep their ranges on purpose: those are what the hop's
+# sidecar venv installs, and pinning them here would silently change
+# production on the next reinstall. This file makes CI REPRODUCIBLE instead --
+# without it a new pytest or Flask release could turn the build red (or, worse,
+# green) with no change in this repo.
+#
+# Named requirements-*.txt so Dependabot's pip scanner should find it and
+# propose bumps. Unverified until its first run -- if no pip PRs ever appear,
+# this file is not being picked up and needs pointing at explicitly.
+blinker==1.9.0
+click==8.5.0
+Flask==3.1.3
+iniconfig==2.3.0
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.3
+packaging==26.3
+pluggy==1.6.0
+Pygments==2.21.0
+pytest==9.1.1
+Werkzeug==3.1.8

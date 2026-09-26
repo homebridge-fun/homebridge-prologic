@@ -3,6 +3,34 @@
 All notable releases of `homebridge-prologic` (Homebridge plugin + Python
 sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
+## Unreleased
+
+### Changed — CI
+
+A review of the pipeline turned up gaps that were each cheap to close.
+
+- **Least-privilege token.** The workflow declared no `permissions:`, so every
+  job's `GITHUB_TOKEN` inherited the repository default — read/write on older
+  repos — while every job only ever reads. Now `contents: read`. It matters
+  most for fork pull requests and for any compromised dependency executing
+  during `npm ci` or `pip install`.
+- **Dependabot** for npm, the GitHub Actions themselves, and the CI Python
+  pins. `npm audit` was clean, but nothing would have said when it stopped
+  being; and the actions are pinned by tag, so their updates now arrive as
+  visible diffs.
+- **`shellcheck`** over the 18 shell scripts, most of which run as root on the
+  hop or the pad and none of which were checked. Previously deferred (backlog
+  1.6) only because it couldn't be confirmed green locally; it is, even at info
+  level.
+- **Reproducible Python installs.** `pytest>=8.0` and `flask>=3.0.0` meant a
+  new upstream release could change the build's result with no change here.
+  CI now installs against exact pins in `sidecar/requirements-ci.txt`. The
+  runtime `requirements*.txt` keep their ranges deliberately — those are what
+  the hop installs, and pinning them would silently change production.
+- **`npm audit --audit-level=high`** as a build step, and **pip caching**.
+- **`timeout-minutes`** on every job. A hung step could previously run for six
+  hours before GitHub killed it.
+
 ## 0.10.3 — /status answers again
 
 ### Fixed

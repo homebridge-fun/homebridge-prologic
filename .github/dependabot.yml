@@ -1,0 +1,27 @@
+# Keeps dependencies and the CI actions themselves current, and tells us when
+# `npm audit` stops being clean -- nothing else would. Weekly, grouped, so it
+# is a handful of PRs rather than a stream.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  # The actions are pinned by tag; these PRs are how they move, and how a
+  # repointed or compromised tag would surface as a visible diff.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+
+  # Intended for the CI pins -- see the header of sidecar/requirements-ci.txt.
+  # It will also see requirements.txt's ranges; those are production and
+  # should only be widened deliberately, not merged on autopilot.
+  - package-ecosystem: pip
+    directory: /sidecar
+    schedule: { interval: weekly }
+    groups:
+      pip-ci:
+        patterns: ['*']
