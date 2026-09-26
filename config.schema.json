@@ -302,6 +302,12 @@
         "default": true,
         "description": "Expose salt level (PPM) as an Air Quality sensor tile."
       },
+      "enableOfflineSensor": {
+        "title": "Pad Health Notification",
+        "type": "boolean",
+        "default": false,
+        "description": "Expose an extra Contact Sensor that opens when the sidecar cannot reach the pad bridge, so the Home app can send you a push notification. HomeKit only offers notifications for sensors \u2014 not for the Bridge Health switch, however useful that is to tap. After enabling this, you must also turn notifications on for it once in the Home app: Home Settings \u2192 Sensors \u2192 Pad Health Notification. Note it can only alert while Homebridge and the sidecar are themselves running."
+      },
       "circuitLabels": {
         "title": "Circuit Label Overrides",
         "type": "object",

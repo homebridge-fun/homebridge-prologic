@@ -4,6 +4,7 @@ import { ThermostatAccessory, type ThermostatState } from './thermostatAccessory
 import { TemperatureAccessory } from './temperatureAccessory';
 import { FanAccessory } from './fanAccessory';
 import { BridgeHealthAccessory } from './bridgeHealthAccessory';
+import { OfflineSensorAccessory } from './offlineSensorAccessory';
 import { SaltSensorAccessory } from './saltSensorAccessory';
 import { HeaterRunningAccessory } from './heaterRunningAccessory';
 import { LightTvAccessory } from './lightTvAccessory';
@@ -30,6 +31,7 @@ export class ProLogicPlatform implements DynamicPlatformPlugin {
   private airTempSensor?: TemperatureAccessory;
   private chlorinatorFan?: FanAccessory;
   private bridgeHealth?: BridgeHealthAccessory;
+  private offlineSensor?: OfflineSensorAccessory;
   private saltSensor?: SaltSensorAccessory;
   private heaterRunning?: HeaterRunningAccessory;
   private readonly lightTvs = new Map<'pool' | 'spa', LightTvAccessory>();
@@ -58,6 +60,11 @@ export class ProLogicPlatform implements DynamicPlatformPlugin {
       enableTemperatureSensors: config['enableTemperatureSensors'] ?? true,
       enableChlorinatorFan: config['enableChlorinatorFan'] ?? true,
       enableSaltSensor: config['enableSaltSensor'] ?? true,
+      // Opt-in, unlike the other enable* flags: this adds a NEW accessory,
+      // and one that only does anything once notifications are switched on
+      // for it in the Home app. Defaulting it true would put an alarm tile
+      // in every existing user's Home with no explanation.
+      enableOfflineSensor: config['enableOfflineSensor'] ?? false,
       enableSpaLightScenes: config['enableSpaLightScenes'] ?? false,
       enablePoolLightScenes: config['enablePoolLightScenes'] ?? false,
       // Which light standard is on which relay varies per installation.
@@ -195,6 +202,16 @@ export class ProLogicPlatform implements DynamicPlatformPlugin {
     // sidecar restart — not just when this plugin restarts. We just poll
     // /status and the cached values flow to the accessories; no plugin-side
     // pre-fetch call is needed.
+
+    // Pad Health Notification: a contact sensor purely so HomeKit can PUSH.
+    // The Home app notifies on sensors, not switches, so the Bridge Health
+    // switch above cannot alert however useful it is to tap. Separate
+    // accessory on purpose -- see offlineSensorAccessory.ts.
+    if (this.cfg.enableOfflineSensor) {
+      const acc = register('Pad Health Notification',
+        this.api.hap.uuid.generate(`${PLUGIN_NAME}-offline-sensor`));
+      this.offlineSensor = new OfflineSensorAccessory(this, acc);
+    }
 
     // Salt level sensor
     if (this.cfg.enableSaltSensor) {
@@ -400,6 +417,7 @@ export class ProLogicPlatform implements DynamicPlatformPlugin {
         this.chlorinatorFan?.updateRunning(filterOn && (chlorPct ?? 0) > 0);
         this.saltSensor?.updateSaltLevel(status.salt_level);
         this.bridgeHealth?.updateWedged(status.bridge_wedged ?? false);
+        this.offlineSensor?.updateOffline(status.bridge_wedged ?? false);
 
         // Light scene TVs: reconcile power from the real circuit state, and the
         // selected scene from the sidecar's last-sent program (survives plugin

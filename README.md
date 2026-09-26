@@ -260,6 +260,7 @@ what the plugin actually reads.
 | Salt Level | Air Quality Sensor | `enableSaltSensor` — salt PPM carried in the VOC-density field |
 | Chlorinator | Fan | `enableChlorinatorFan` — output % on the fan speed slider, mirrors whichever body is active |
 | Bridge Offline / Bridge Needs Rebooting | Switch | Always registered — see [Bridge health & wedge recovery](#bridge-health--wedge-recovery) |
+| Pad Health Notification | Contact Sensor | `enableOfflineSensor` (default **off**) — opens when the bridge is unreachable, so HomeKit can push. See [Getting notified when the pad goes offline](#getting-notified-when-the-pad-goes-offline) |
 
 Pump/VSP speeds aren't exposed to HomeKit (no natural HomeKit control fits a
 4-preset speed slot); use the web cockpit for those.
@@ -332,6 +333,33 @@ Menu-navigated writes (setpoints, chlorinator %, VSP, super-chlorinate) walk
 the panel's single-lane menu, so they take a couple of seconds and are
 serialized — the cockpit stages them behind Apply rather than firing each
 step immediately.
+
+
+### Getting notified when the pad goes offline
+
+The **Bridge Offline** switch shows the problem but cannot tell you about it:
+the Home app offers push notifications for sensors, locks, doors and windows —
+**not for switches**. So there is a second, optional accessory whose only job
+is to be notifiable.
+
+Turn on **Pad Health Notification** (`enableOfflineSensor`) in the plugin
+config, then — this second step is the one people miss, and without it the
+sensor does nothing — enable notifications for it once in the Home app:
+
+> **Home Settings → Sensors → Pad Health Notification → Status and
+> Notifications → Allow Notifications**
+
+It opens when the sidecar cannot reach the pad bridge, which is the same signal
+behind the Bridge Offline tile: pad powered down, pad off the network, or DNS
+failing on the Homebridge host. It is deliberately **not** wired to panel
+faults or to stale readings — those are different problems needing different
+responses, and an alarm that means several things means nothing.
+
+**It can only alert while Homebridge and the sidecar are themselves running.**
+If the Homebridge host is what fails, the plugin stops updating, HomeKit shows
+the tile as unresponsive, and no notification is sent. Covering that needs a
+heartbeat to something outside your network — a watchdog cannot report its own
+death. See [`docs/backlog.md`](docs/backlog.md) item 1.13.
 
 ## Bridge health & wedge recovery
 

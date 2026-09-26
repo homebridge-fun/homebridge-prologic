@@ -64,6 +64,7 @@ export interface PlatformConfig {
   enableTemperatureSensors: boolean;
   enableChlorinatorFan: boolean;
   enableSaltSensor: boolean;
+  enableOfflineSensor: boolean;
   circuitLabels: Partial<Record<Circuit, string>>;
 }
 

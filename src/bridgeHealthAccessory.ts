@@ -35,6 +35,14 @@ export class BridgeHealthAccessory {
 
     // Self-heal: this accessory was originally a ContactSensor. If a cached
     // copy still carries that service, strip it so HomeKit presents the Switch.
+    //
+    // What that conversion cost, recorded because it is not obvious: the Home
+    // app offers push notifications for SENSORS and not for switches, so as a
+    // Switch this tile can never alert you. Gaining tap-to-test lost the
+    // alarm. That is why OfflineSensorAccessory exists as a separate contact
+    // sensor rather than being folded back in here -- it is not a duplicate of
+    // this tile, and merging the two would silently remove the notification
+    // again.
     const staleContact = this.accessory.getService(this.platform.Service.ContactSensor);
     if (staleContact) {
       this.accessory.removeService(staleContact);

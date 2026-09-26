@@ -3,6 +3,32 @@
 All notable releases of `homebridge-prologic` (Homebridge plugin + Python
 sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
+## Unreleased
+
+### Added
+
+- **Pad Health Notification** — an optional Contact Sensor
+  (`enableOfflineSensor`, default **off**) that opens when the sidecar cannot
+  reach the pad bridge, so the Home app can send a push notification.
+  The existing Bridge Offline tile cannot do this: HomeKit offers notifications
+  for sensors, locks, doors and windows, and **not for switches**. That tile
+  was originally a ContactSensor and was converted to a Switch so tapping it
+  would run a live probe — a useful change that silently gave up the ability to
+  alert, which is recorded in `bridgeHealthAccessory.ts` so the two are not
+  merged back together.
+  Kept separate deliberately: the switch's meaning is backend-dependent
+  (AquaConnect wants a power-cycle, the pad bridge wants a look at the pad) and
+  it is also a test button — an alarm should mean one thing and should not be
+  tappable.
+  Wired to the unreachable condition only, not to panel faults or stale
+  readings; those want different responses, and an alarm that means several
+  things means nothing.
+  **It can only alert while Homebridge and the sidecar are running.** If one of
+  those is what failed, the plugin stops updating, HomeKit shows the tile
+  unresponsive, and nothing is pushed — the shape of the 45-hour DNS outage.
+  Closing that needs a heartbeat to something outside the network; backlog
+  1.13 records the design and why it was not taken now.
+
 ## 0.10.3 — /status answers again
 
 ### Fixed
