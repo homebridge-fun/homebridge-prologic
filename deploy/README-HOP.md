@@ -26,16 +26,27 @@ size cap (`SystemMaxUse=200M`) that keeps the card from filling.
 
 ## Before shutting the old card down
 
+This is the first step of any reimage, and it happens on the **old** card,
+while it is still the live one. A backup that only exists on the card being
+replaced protects nothing.
+
 On the **HOP** (old card):
 
 ```bash
 cd /home/greg/development/homebridge-prologic
 git fetch origin
 git status -sb
+git checkout main
+git merge --ff-only origin/main
 sudo deploy/backup.sh
 tailscale serve status
 systemctl is-enabled pool-sidecar pool-dnswatch.timer caddy
 ```
+
+Update the checkout first: a card set up before the backup tool existed
+doesn't have `deploy/backup.sh` yet, and the backup would fail on the first
+command. `git status -sb` before it is there to catch local changes —
+`merge --ff-only` refuses rather than tangles if there are any.
 
 `backup.sh` also records the `tailscale serve` config and which units were
 enabled inside the archive, but write the serve config down anyway — it is
