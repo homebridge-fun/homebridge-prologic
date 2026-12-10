@@ -31,6 +31,22 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   file backup can carry: `tailscale serve`, the ACL's reference to the hop, and
   node key expiry.
 
+### Fixed
+
+- **The HOP runbook's first command would have failed on the card it was
+  written for.** "Before shutting the old card down" fetched but never updated
+  the checkout, and a card set up before the backup tool existed has no
+  `deploy/backup.sh` — so the step stopped at `command not found`. Found by
+  running the step as written on a checkout from before the tool. It now
+  updates to `main` first, and the README says *when* to back up: on the old
+  card, before any reimage, then copy the archive off the Pi.
+- **`backup.sh` reported success with nothing in it.** On a machine without
+  this project's state — the wrong host, or every file unreadable without sudo
+  — it wrote an empty archive and said it held the cockpit password hash: a
+  backup that looks like cover and protects nothing. It now refuses, names what
+  it couldn't read, and writes no archive. The secrets warning now names only
+  what that archive actually holds.
+
 ### Changed — CI
 
 - **Tests run on Python 3.13 as well as 3.11.** The pad stays on Bookworm

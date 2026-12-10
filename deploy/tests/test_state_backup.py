@@ -117,6 +117,36 @@ def test_a_half_written_json_is_reported_not_archived(old, tmp_path, capsys):
     assert "NOT TAKEN /opt/pool-sidecar/backend.json" in out
 
 
+def test_refuses_to_write_an_empty_backup(tmp_path):
+    # Run on a machine with none of this project's state (the wrong host, or a
+    # checkout that isn't the hop), it used to write an archive holding nothing
+    # and announce it -- a backup that looks like cover and protects nothing.
+    empty = fresh(tmp_path, "not-the-hop")
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(SystemExit, match="Nothing backed up.*Is this the Homebridge host"):
+        sb.backup(empty, out, stamp="e", probe=False)
+    assert list(out.iterdir()) == []                    # no archive, not even an empty one
+
+
+def test_secrets_warning_names_only_what_the_archive_holds(old, tmp_path, capsys):
+    sb.backup(old, tmp_path, stamp="all", probe=False)
+    out = capsys.readouterr().out
+    for held in ("the cockpit password hash", "the bridge token", "Caddy's CA private key"):
+        assert held in out
+    assert_no_secrets(out)
+
+    # Without a Caddyfile, a token or a CA, it must not claim to hold them.
+    for rel in ("etc/caddy/Caddyfile", "etc/systemd/system/pool-sidecar.service"):
+        (old / rel).unlink()
+    for p in (old / sb.CADDY_CA).iterdir():
+        p.unlink()
+    sb.backup(old, tmp_path, stamp="none", probe=False)
+    out = capsys.readouterr().out
+    assert "password hash" not in out and "token" not in out and "CA private key" not in out
+    assert "copy it off the Pi" in out
+
+
 def test_never_overwrites_an_existing_backup(old, tmp_path):
     sb.backup(old, tmp_path, stamp="same", probe=False)
     with pytest.raises(SystemExit):

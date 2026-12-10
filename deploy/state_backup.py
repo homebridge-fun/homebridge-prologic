@@ -233,6 +233,21 @@ def backup(root: pathlib.Path, out_dir: pathlib.Path, stamp: str | None = None,
         if serve and serve.strip() and "No serve config" not in serve:
             meta["tailscale-serve.txt"] = serve
 
+    if not taken:
+        # Refuse rather than write an empty archive. Run on the wrong machine
+        # (the pad, a laptop), or without sudo on one where every file is
+        # restricted, this used to print "Archive: ..." over a backup holding
+        # nothing -- the most dangerous possible result, because it looks like
+        # cover. Found by running the runbook's own step on a machine with none
+        # of this project's state.
+        for n in not_taken:
+            print(f"   NOT TAKEN /{n['path']}: {n['reason']}")
+        where = "readable " if not_taken else ""
+        hint = ("Is this the Homebridge host, and was it run with sudo?" if not_taken
+                else "Is this the Homebridge host?")
+        raise SystemExit(f"Nothing backed up: found none of this project's {where}state "
+                         f"under {root}. {hint} No archive was written.")
+
     manifest = {
         "project": PROJECT,
         "created": dt.datetime.now().isoformat(timespec="seconds"),
@@ -273,8 +288,19 @@ def backup(root: pathlib.Path, out_dir: pathlib.Path, stamp: str | None = None,
         print("Recorded unit state: " + ", ".join(f"{u}={s}" for u, s in units_enabled.items()))
     if meta:
         print("Recorded for reference (not restored): " + ", ".join(sorted(meta)))
-    print(f"Archive: {out}  ({out.stat().st_size} bytes, owner-only). It holds the cockpit "
-          "password hash: keep it off GitHub and out of chat.")
+    # Say which secrets are actually in THIS archive -- named, never shown.
+    held = []
+    for m, data in taken:
+        if m["path"] == CADDYFILE:
+            held.append("the cockpit password hash")
+        elif m["path"] == UNITS[0] and re.search(rb"^Environment=RS485_BRIDGE_TOKEN=\S", data, re.M):
+            held.append("the bridge token")
+        elif m["path"].startswith(CADDY_CA) and m["path"].endswith(".key"):
+            held.append("Caddy's CA private key")
+    held = sorted(set(held))
+    print(f"Archive: {out}  ({out.stat().st_size} bytes, owner-only).")
+    print(("It holds " + " and ".join(held) + ": keep" if held else "Keep")
+          + " it off GitHub and out of chat, and copy it off the Pi.")
     if not_taken:
         print("Some files were not taken - see above.")
     return out

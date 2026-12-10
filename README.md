@@ -362,6 +362,13 @@ host outside git, as one owner-only archive in your home folder. On a fresh
 install, `sudo deploy/restore.sh ARCHIVE` puts it back, before
 `sidecar/install.sh`.
 
+**When to run it:** before any reimage, on the *old* card while it is still
+running — then copy the archive off the Pi. A backup that only lives on the
+card being replaced protects nothing. Update the checkout to `main` first: a
+card set up before the tool existed doesn't have `deploy/backup.sh` yet.
+Taking one now and then is cheap insurance against a dead SD card too; the
+backup only reads, and never overwrites an earlier archive.
+
 **Covered:** the sidecar's state in `/opt/pool-sidecar` (backend and hosts,
 cockpit circuits and labels, light configuration, temperature history, the
 LCD frame-shape ledger, fault candidates), its systemd unit and the DNS
