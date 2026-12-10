@@ -3,6 +3,42 @@
 All notable releases of `homebridge-prologic` (Homebridge plugin + Python
 sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
+## Unreleased
+
+### Added
+
+- **Backup and restore of the Homebridge host's state**
+  (`deploy/backup.sh`, `deploy/restore.sh`, `deploy/state_backup.py`), for
+  reimaging the HOP onto a new card. Covers what this project keeps there
+  outside git: the sidecar's state in `/opt/pool-sidecar`, its systemd unit and
+  the DNS watchdog's, the Caddyfile with the cockpit password hash, and Caddy's
+  local CA if present. Each file is recorded and restored with its owner and
+  mode. Backup only reads; it takes a JSON file only once two consecutive reads
+  agree and it parses, because `backend.json` is written in place and a copy
+  caught mid-write must never be archived as the state. Restore refuses any
+  archive with a path outside those locations or with a link or device in it,
+  validates the whole archive before writing anything, never replaces an
+  existing file without `--force` (and then keeps it as `.pre-restore`),
+  never restores setuid/setgid bits, and skips — by name — a file whose owner
+  doesn't exist yet rather than leaving it root-owned. Nothing printed shows a
+  file's contents. Standard library only, so it runs on a fresh OS without a
+  venv. Follows the same contract as the other projects on the Pi.
+- **`deploy/README-HOP.md`** — what lives on the Homebridge host, and the
+  order a rebuild has to happen in. The order is not cosmetic: Homebridge
+  removes cached accessories whose plugin isn't loaded, so restoring its backup
+  before homebridge-prologic is linked would purge every pool accessory from
+  HomeKit, with their rooms, names and automations. Also covers the pieces no
+  file backup can carry: `tailscale serve`, the ACL's reference to the hop, and
+  node key expiry.
+
+### Changed — CI
+
+- **Tests run on Python 3.13 as well as 3.11.** The pad stays on Bookworm
+  (3.11); the Homebridge host moves to Trixie (3.13), and the sidecar and the
+  backup tool run there. Verified before adding it: all 159 sidecar tests
+  already pass on 3.13, and the sidecar imports cleanly with deprecation
+  warnings promoted to errors.
+
 ## 0.10.3 — /status answers again
 
 ### Fixed

@@ -355,6 +355,36 @@ this is a setup requirement, not just an internal detail:**
   often, the fix is physical (improve the pad's Wi-Fi signal or wire it to
   the main LAN — see `deploy/README-PAD.md`), not a recovery automation.
 
+## Backing up and rebuilding the Homebridge host
+
+`sudo deploy/backup.sh` saves the state this project keeps on the Homebridge
+host outside git, as one owner-only archive in your home folder. On a fresh
+install, `sudo deploy/restore.sh ARCHIVE` puts it back, before
+`sidecar/install.sh`.
+
+**Covered:** the sidecar's state in `/opt/pool-sidecar` (backend and hosts,
+cockpit circuits and labels, light configuration, temperature history, the
+LCD frame-shape ledger, fault candidates), its systemd unit and the DNS
+watchdog's, the Caddyfile with the cockpit password hash, and Caddy's local
+CA if you use one. Each file comes back with its owner and mode. The
+`tailscale serve` config and which units were enabled are recorded for
+reference.
+
+**Not covered:** Homebridge's own config, accessory cache and HomeKit pairing
+(use the Homebridge UI's Backup/Restore); the checkout (clone it); the venv
+(`sidecar/install.sh` rebuilds it); Tailscale itself, its ACL and key expiry
+(the admin console); and the pad, which is rebuilt from its own runbook.
+
+Restore never replaces an existing file without `--force` — and then keeps
+the old one as `.pre-restore` — refuses any archive that would write outside
+the paths above, and `--dry-run` shows what it would do first.
+
+**The order of a rebuild matters.** In particular, link the plugin *before*
+restoring Homebridge's backup: Homebridge removes cached accessories whose
+plugin isn't loaded, and HomeKit takes their rooms, names and automations with
+them. The full sequence and its traps are in
+[`deploy/README-HOP.md`](deploy/README-HOP.md).
+
 ## For contributors
 
 The docs above cover installing and using the plugin. For the deeper
