@@ -66,8 +66,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Matches the deployment target (Raspberry Pi OS Bookworm ships 3.11).
-        python: ['3.11']
+        # Both deployment targets: the pad stays on Raspberry Pi OS Bookworm
+        # (3.11); the Homebridge host moves to Trixie (3.13). The sidecar and
+        # the backup/restore tool run on the host, so both must pass on 3.13.
+        python: ['3.11', '3.13']
     steps:
       - uses: actions/checkout@v4
 
@@ -94,8 +96,12 @@ jobs:
       - name: Install test dependencies
         run: pip install -r sidecar/requirements-dev.txt
 
+      # sidecar/tests: the parsers and routes. deploy/tests: the HOP backup and
+      # restore -- round trip, keep-existing, dry run, path refusal, and that no
+      # secret ever reaches the output. Runs unprivileged here, which is also
+      # what exercises the "not readable without sudo" path.
       - name: Tests
-        run: python -m pytest sidecar/tests -q
+        run: python -m pytest sidecar/tests deploy/tests -q
 
   merge-freshness:
     name: Merges on main include what was pushed
