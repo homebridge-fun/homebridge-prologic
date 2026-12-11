@@ -41,20 +41,26 @@ SUDO=""
 die() { echo "install.sh: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
-# Who the sidecar runs as, and who owns the checkout: the old unit's user if it
-# was restored, else whoever ran this. Never root.
+# Two different users, which an earlier version conflated:
+#   - who the SIDECAR runs as: the old unit's User= if it was restored (on the
+#     real hop that is `homebridge`), else whoever ran this. Never root.
+#   - who OWNS THE CHECKOUT (greg): git and npm run as them, never as the
+#     sidecar user -- `homebridge` can't write greg's checkout, so running npm
+#     as it fails.
 # (`|| true`: no unit yet is normal, and under pipefail a failing sed inside
 # $(...) would end the script silently.)
 user="$(sed -n 's/^User=\([^[:space:]]*\).*/\1/p' "$UNIT" 2>/dev/null | head -1 || true)"
 user="${user:-${SUDO_USER:-$(id -un)}}"
 [ "$user" != "root" ] || die "run this as greg, not as root (it calls sudo itself)"
 id "$user" >/dev/null 2>&1 || die "the restored sidecar user '$user' doesn't exist on this system"
+owner="$(stat -c %U "$REPO")"
+[ "$owner" != "root" ] || die "$REPO is owned by root; it should be greg's checkout"
 
-# Run something as the checkout's owner (git and npm must not run as root in a
-# greg-owned checkout).
-as_user() {
+# Run something as the checkout's owner. Only matters if this was started as
+# root (the standard says not to); as greg it is just "run it".
+as_owner() {
   if [ "$EUID" -eq 0 ]; then
-    sudo -u "$user" -H env PATH="$PATH" "$@"
+    sudo -u "$owner" -H env PATH="$PATH" "$@"
   else
     "$@"
   fi
@@ -124,7 +130,13 @@ fi
 
 # ── 4. git hooks ────────────────────────────────────────────────────────────
 step "Git hooks"
-(cd "$REPO" && as_user bash deploy/install-hooks.sh >/dev/null) && echo "   installed"
+# Not `... && echo installed`: inside an && list a failure doesn't trip set -e,
+# so that form failed silently (found running this as root, as the wrong user).
+if (cd "$REPO" && as_owner bash deploy/install-hooks.sh >/dev/null); then
+  echo "   installed"
+else
+  echo "   WARN: couldn't install the git hooks (run bash deploy/install-hooks.sh as $owner)"
+fi
 
 # ── 5. the plugin ───────────────────────────────────────────────────────────
 step "Plugin"
@@ -136,7 +148,7 @@ case "$major" in
   "")    die "no Node found (Homebridge's apt package puts it in $NODE_DIR)" ;;
   *)     die "Node $major: the plugin needs 22 or 24" ;;
 esac
-(cd "$REPO" && as_user npm ci --no-audit --no-fund --loglevel=error && as_user npm run -s build)
+(cd "$REPO" && as_owner npm ci --no-audit --no-fund --loglevel=error && as_owner npm run -s build)
 echo "   built"
 $SUDO ln -sfn "$REPO" "$LINK"
 id homebridge >/dev/null 2>&1 || die "no homebridge user - is Homebridge installed? (the machine runbook does that)"
