@@ -106,7 +106,7 @@ else
   # the old system had.
   mode="$(stat -c %a "$CADDYFILE")"
   if (( 8#$mode & 8#004 )); then
-    note "the Caddyfile is readable by every local user and holds the password hash (sudo chown root:caddy $CADDYFILE && sudo chmod 640 $CADDYFILE)"
+    note "the Caddyfile is readable by every local user and holds the password hash (deploy/install.sh sets root:caddy 0640)"
   else
     ok "the Caddyfile is not readable by every local user"
   fi

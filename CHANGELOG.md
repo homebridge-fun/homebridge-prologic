@@ -76,6 +76,10 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   It also no longer reports a Caddyfile it merely couldn't read as *missing*:
   existence and mode are checked without root, and only reading the contents
   needs sudo.
+- **`deploy/install.sh` now sets the Caddyfile to `root:caddy 0640` itself**,
+  so a world-readable one never survives a reinstall and the warning above
+  doesn't fire after a normal install. Restore still puts the file back exactly
+  as it was; this is the install step enforcing the intended state.
 - **The HOP runbook's first command would have failed on the card it was
   written for.** "Before shutting the old card down" fetched but never updated
   the checkout, and a card set up before the backup tool existed has no

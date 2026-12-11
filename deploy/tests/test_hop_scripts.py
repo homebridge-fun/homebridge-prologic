@@ -132,7 +132,7 @@ def test_check_warns_when_the_caddyfile_is_world_readable(no_root, tmp_path):
     cf.chmod(0o644)
     lines = _caddy_lines(env, cf)
     assert any(ln.startswith("WARN") and "readable by every local user" in ln
-               and "chmod 640" in ln for ln in lines), lines
+               and "deploy/install.sh sets root:caddy 0640" in ln for ln in lines), lines
 
     cf.chmod(0o640)
     lines = _caddy_lines(env, cf)
