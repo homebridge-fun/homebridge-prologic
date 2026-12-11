@@ -61,6 +61,21 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
 ### Fixed
 
+- **`deploy/install.sh` ran npm as the sidecar's user, not the checkout's
+  owner.** It used one variable for both, and on the real hop they differ: the
+  sidecar runs as `homebridge`, the checkout is greg's. Run as greg, as the hop
+  standard says, it didn't matter; started as root, it ran `npm ci` as
+  `homebridge` and failed with `EACCES` in greg's checkout. Reproduced before
+  fixing, then shown to run as the owner after. The git-hooks step had the same
+  fault and failed *silently*, because a failure inside `… && echo installed`
+  doesn't trip `set -e`; it now says so.
+- **`deploy/check.sh` warns when the Caddyfile is readable by every local
+  user.** It holds the cockpit password's bcrypt hash and is meant to be
+  `root:caddy 0640`; the real hop's backup showed `0644 root:root`, which
+  restore faithfully reproduces. The warning gives the two commands to fix it.
+  It also no longer reports a Caddyfile it merely couldn't read as *missing*:
+  existence and mode are checked without root, and only reading the contents
+  needs sudo.
 - **The HOP runbook's first command would have failed on the card it was
   written for.** "Before shutting the old card down" fetched but never updated
   the checkout, and a card set up before the backup tool existed has no

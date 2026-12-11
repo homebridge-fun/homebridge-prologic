@@ -113,3 +113,48 @@ def test_check_prints_no_secret(no_root, tmp_path):
     env, _ = no_root
     r = run("check.sh", env=env)
     assert "$2a$" not in r.stdout + r.stderr          # a bcrypt hash would start so
+
+
+# ── check.sh: the Caddyfile holds the password hash ─────────────────────────
+
+def _caddy_lines(env, path):
+    r = run("check.sh", env={**env, "CHECK_CADDYFILE": str(path)})
+    # The missing-file line names the path itself, not the word "Caddyfile".
+    return [ln for ln in r.stdout.splitlines() if "Caddyfile" in ln or str(path) in ln]
+
+
+def test_check_warns_when_the_caddyfile_is_world_readable(no_root, tmp_path):
+    # Found on the real hop: restore faithfully kept a 0644 Caddyfile, so any
+    # local user could read the cockpit password's hash. Worth a WARN, with the fix.
+    env, _ = no_root
+    cf = tmp_path / "Caddyfile"
+    cf.write_text("basic_auth {\n greg $2a$14$NOTAREALHASH\n}\n")
+    cf.chmod(0o644)
+    lines = _caddy_lines(env, cf)
+    assert any(ln.startswith("WARN") and "readable by every local user" in ln
+               and "chmod 640" in ln for ln in lines), lines
+
+    cf.chmod(0o640)
+    lines = _caddy_lines(env, cf)
+    assert any(ln.startswith("PASS") and "not readable by every local user" in ln
+               for ln in lines), lines
+    assert not any("readable by every local user and holds" in ln for ln in lines)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read it, so there is nothing to misreport")
+def test_check_doesnt_call_an_unreadable_caddyfile_missing(no_root, tmp_path):
+    # Without sudo it can't read the contents -- that must not be reported as
+    # the file being absent, which sends someone off to reinstall Caddy.
+    env, _ = no_root
+    cf = tmp_path / "Caddyfile"
+    cf.write_text("x")
+    cf.chmod(0o640)
+    lines = _caddy_lines(env, cf)
+    assert not any("is missing" in ln for ln in lines), lines
+    assert any("couldn't read the Caddyfile" in ln for ln in lines), lines
+
+
+def test_check_fails_on_a_missing_caddyfile(no_root, tmp_path):
+    env, _ = no_root
+    lines = _caddy_lines(env, tmp_path / "nope")
+    assert any(ln.startswith("FAIL") and "is missing" in ln for ln in lines), lines

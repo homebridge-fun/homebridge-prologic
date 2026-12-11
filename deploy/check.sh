@@ -20,7 +20,8 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIDECAR_DIR=/opt/pool-sidecar
 UNIT=/etc/systemd/system/pool-sidecar.service
-CADDYFILE=/etc/caddy/Caddyfile
+# Overridable only so the tests can point it at a temporary file.
+CADDYFILE="${CHECK_CADDYFILE:-/etc/caddy/Caddyfile}"
 HB_DIR=/var/lib/homebridge
 LINK="$HB_DIR/node_modules/homebridge-prologic"
 
@@ -93,20 +94,38 @@ if systemctl is-active --quiet caddy 2>/dev/null; then
 else
   bad "caddy is not running (deploy/prereqs.sh installs it, deploy/install.sh starts it)"
 fi
-if ! $SUDO test -f "$CADDYFILE" 2>/dev/null; then
+# Existence and mode need no root (/etc/caddy is world-searchable); only reading
+# the contents does. Checking existence through sudo used to report a file that
+# merely couldn't be read as missing.
+if [ ! -f "$CADDYFILE" ]; then
   bad "$CADDYFILE is missing (deploy/prereqs.sh installs Caddy; deploy/restore.sh brings the file back)"
-elif $SUDO grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE" 2>/dev/null; then
-  bad "the cockpit password was never set (sudo deploy/set-cockpit-password.sh greg)"
-elif ! $SUDO grep -q 'basic_auth' "$CADDYFILE" 2>/dev/null; then
-  bad "the Caddyfile has no basic_auth: is it still the package default? (deploy/restore.sh ARCHIVE --force)"
 else
-  code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || true)"
-  case "$code" in
-    401)     ok "the cockpit asks for a password" ;;
-    200)     bad "the cockpit answers WITHOUT a password" ;;
-    30[1278]) note "the cockpit redirects (HTTPS configured?) - check it in a browser" ;;
-    *)       bad "the cockpit does not answer through Caddy (HTTP ${code:-none})" ;;
-  esac
+  # It holds the cockpit password's bcrypt hash, so it should not be readable
+  # by every local user. set-cockpit-password.sh leaves it root:caddy 0640; a
+  # copied-in Caddyfile is often 0644, and restore faithfully keeps whatever
+  # the old system had.
+  mode="$(stat -c %a "$CADDYFILE")"
+  if (( 8#$mode & 8#004 )); then
+    note "the Caddyfile is readable by every local user and holds the password hash (sudo chown root:caddy $CADDYFILE && sudo chmod 640 $CADDYFILE)"
+  else
+    ok "the Caddyfile is not readable by every local user"
+  fi
+
+  if ! $SUDO test -r "$CADDYFILE" 2>/dev/null; then
+    note "couldn't read the Caddyfile to check the password (needs passwordless sudo)"
+  elif $SUDO grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE" 2>/dev/null; then
+    bad "the cockpit password was never set (sudo deploy/set-cockpit-password.sh greg)"
+  elif ! $SUDO grep -q 'basic_auth' "$CADDYFILE" 2>/dev/null; then
+    bad "the Caddyfile has no basic_auth: is it still the package default? (deploy/restore.sh ARCHIVE --force)"
+  else
+    code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || true)"
+    case "$code" in
+      401)      ok "the cockpit asks for a password" ;;
+      200)      bad "the cockpit answers WITHOUT a password" ;;
+      30[1278]) note "the cockpit redirects (HTTPS configured?) - check it in a browser" ;;
+      *)        bad "the cockpit does not answer through Caddy (HTTP ${code:-none})" ;;
+    esac
+  fi
 fi
 
 echo "== Plugin"
