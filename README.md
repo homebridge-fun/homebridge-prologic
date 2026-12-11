@@ -390,7 +390,10 @@ the paths above, and `--dry-run` shows what it would do first.
 restoring Homebridge's backup: Homebridge removes cached accessories whose
 plugin isn't loaded, and HomeKit takes their rooms, names and automations with
 them. The full sequence and its traps are in
-[`deploy/README-HOP.md`](deploy/README-HOP.md).
+[`deploy/README-HOP.md`](deploy/README-HOP.md): its **New hop** section is
+copy-paste for a fresh card, `sudo deploy/hop-prereqs.sh` installs what this
+project needs from apt, and `sudo deploy/check-hop.sh` checks the result
+without changing anything.
 
 ## For contributors
 

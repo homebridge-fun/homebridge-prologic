@@ -31,6 +31,23 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   file backup can carry: `tailscale serve`, the ACL's reference to the hop, and
   node key expiry.
 
+- **A self-contained "New hop" section** in `deploy/README-HOP.md`, for a
+  machine runbook to point at: copy-paste steps for this project on a fresh
+  Trixie card, opening with what it assumes the machine runbook has done
+  (Trixie, old card off, SSH, home folder readable, Tailscale with MagicDNS,
+  Homebridge installed but not restored) and what it must come before (the
+  Homebridge UI restore — the accessory-purge trap). Machine-level steps moved
+  out; the Tailscale pieces only this project knows about (`tailscale serve`
+  for the cockpit, the ACL's reference to the hop) stayed in.
+- **`deploy/hop-prereqs.sh`** — installs git, python3-venv and stock Caddy from
+  its official apt repo. Safe to re-run; `--dry-run` previews.
+- **`deploy/check-hop.sh`** — read-only PASS / WARN / FAIL check that the
+  sidecar answers, the pad host resolves, the cockpit demands a password, the
+  plugin is linked, built and readable by the `homebridge` user (Trixie's
+  owner-only home folders), Node is 22 or 24, and the DNS watchdog is running.
+  A powered-down pad, an un-restored Homebridge and a missing `tailscale serve`
+  are WARN, not FAIL. Prints no secrets.
+
 ### Fixed
 
 - **The HOP runbook's first command would have failed on the card it was
