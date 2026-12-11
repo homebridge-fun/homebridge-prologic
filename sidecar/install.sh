@@ -25,7 +25,10 @@ BACKEND=""
 AQUACONNECT_HOST=""
 RS485BRIDGE_HOST=""
 RS485BRIDGE_PORT="8899"
-RS485BRIDGE_TOKEN=""
+# The token may also come from the environment (RS485_BRIDGE_TOKEN), so a
+# wrapper such as deploy/install.sh never has to put it on a command line,
+# where other users can read it in the process list. --rs485bridge-token wins.
+RS485BRIDGE_TOKEN="${RS485_BRIDGE_TOKEN:-}"
 API_PORT="5757"
 SERVICE_USER="$(logname 2>/dev/null || echo homebridge)"
 INSTALL_DIR="/opt/pool-sidecar"
