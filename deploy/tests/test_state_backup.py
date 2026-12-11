@@ -181,14 +181,40 @@ def test_round_trip_to_a_fresh_install(old, tmp_path, capsys):
     assert_no_secrets(capsys.readouterr().out)
 
 
-def test_next_steps_carry_the_old_unit_user_but_never_the_token(old, tmp_path, capsys):
+def test_restore_ends_by_printing_the_next_command(old, tmp_path, capsys):
+    # The hop standard: restore's last line is the next command to run.
     arc = sb.backup(old, tmp_path, stamp="ns", probe=False)
+    new = fresh(tmp_path)
     capsys.readouterr()
-    sb.restore(arc, fresh(tmp_path))
+    sb.restore(arc, new, dry_run=True)
+    assert capsys.readouterr().out.strip().splitlines()[-1] == f"Next: deploy/restore.sh {arc}"
+
+    write(new / "etc/caddy/Caddyfile", "package default\n")     # what a fresh card has
+    sb.restore(arc, new, dry_run=True)
+    assert capsys.readouterr().out.strip().splitlines()[-1] == \
+        f"Next: deploy/restore.sh {arc} --force"
+
+    sb.restore(arc, new, force=True)
     out = capsys.readouterr().out
-    assert "--user greg" in out
-    assert "--rs485bridge-token <the token in the restored unit; not printed here>" in out
+    assert out.strip().splitlines()[-1] == "Next: deploy/install.sh"
     assert_no_secrets(out)
+
+
+def test_manifest_notes_say_what_a_rebuild_needs_and_never_the_token(old, tmp_path):
+    # install.sh needs the old sidecar's user and whether there was a bridge
+    # token; the manifest records both as facts -- and must never hold the
+    # token itself, because a manifest is the part people read.
+    arc = sb.backup(old, tmp_path, stamp="n", probe=False)
+    with tarfile.open(arc) as t:
+        raw = t.extractfile(f"{P}/{sb.MANIFEST}").read().decode()
+    man = json.loads(raw)
+    for key in ("project", "created", "host", "commit", "files", "notes"):
+        assert key in man, key
+    assert all({"path", "mode", "owner", "size"} <= set(f) for f in man["files"])
+    assert man["notes"]["sidecar_user"] == "greg"
+    assert man["notes"]["bridge_token_present"] is True
+    assert man["notes"]["backend"] == "rs485bridge"
+    assert_no_secrets(raw)
 
 
 def test_restore_keeps_existing_files_unless_forced(old, tmp_path):
@@ -298,7 +324,7 @@ def test_refuses_archives_that_point_outside_its_own_folders(old, tmp_path, name
 
     def listed(man):
         if rel is not None:
-            man["files"].append({"path": rel, "bytes": 1, "mode": "0o644",
+            man["files"].append({"path": rel, "size": 1, "mode": "0o644",
                                  "owner": "root", "group": "root"})
     bad = _tamper(arc, listed, extra=[(info, b"x")])
     new = fresh(tmp_path)
@@ -341,7 +367,14 @@ def test_refuses_an_archive_from_another_project(old, tmp_path):
 # ── the wrappers, as they will be run on a fresh OS ─────────────────────────
 
 def test_shell_wrappers_run_on_a_plain_python(old, tmp_path):
-    env = {**os.environ, "PYTHONPATH": ""}
+    # The wrappers elevate themselves on a real system (the hop standard: run
+    # as greg, never with sudo in front) -- but never for a temporary --root.
+    # A fake sudo that fails proves it.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "sudo").write_text("#!/bin/sh\nexit 97\n")
+    (bindir / "sudo").chmod(0o755)
+    env = {**os.environ, "PYTHONPATH": "", "PATH": f"{bindir}:{os.environ['PATH']}"}
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     b = subprocess.run([str(REPO / "deploy/backup.sh"), "--root", str(old), "--out", str(out_dir)],

@@ -355,45 +355,47 @@ this is a setup requirement, not just an internal detail:**
   often, the fix is physical (improve the pad's Wi-Fi signal or wire it to
   the main LAN — see `deploy/README-PAD.md`), not a recovery automation.
 
-## Backing up and rebuilding the Homebridge host
+## Backup and restore
 
-`sudo deploy/backup.sh` saves the state this project keeps on the Homebridge
-host outside git, as one owner-only archive in your home folder. On a fresh
-install, `sudo deploy/restore.sh ARCHIVE` puts it back, before
-`sidecar/install.sh`.
+This project follows the **hop standard** every project on the Homebridge host
+follows — the same five commands, the same rules
+([`HOP-STANDARD.md`](https://github.com/homebridge-fun/bedjet-dynamic-control/blob/main/deploy/HOP-STANDARD.md)
+in bedjet-dynamic-control). Run them as greg, never with `sudo` in front: each
+calls `sudo` itself for what needs it.
 
-**When to run it:** before any reimage, on the *old* card while it is still
-running — then copy the archive off the Pi. A backup that only lives on the
-card being replaced protects nothing. Update the checkout to `main` first: a
-card set up before the tool existed doesn't have `deploy/backup.sh` yet.
-Taking one now and then is cheap insurance against a dead SD card too; the
-backup only reads, and never overwrites an earlier archive.
+| Command | Where | Does |
+|---|---|---|
+| `deploy/backup.sh [--out DIR]` | old system | Writes `~/homebridge-prologic-backup-<YYYYMMDD-HHMM>.tar.gz` (owner-only). Reads only; never overwrites an archive; refuses to write an empty one |
+| `deploy/prereqs.sh [--dry-run]` | new system | Installs python3-venv and stock Caddy from its official apt repo |
+| `deploy/restore.sh ARCHIVE [--dry-run] [--force]` | new system | Puts every file back with its owner and mode; ends by printing the next command |
+| `deploy/install.sh` | new system | The sidecar (with the old service's user and any bridge token), the DNS watchdog, Caddy, git hooks, and the plugin built and linked into Homebridge. Safe to re-run as an upgrade |
+| `deploy/check.sh` | any time | Read-only `PASS` / `WARN` / `FAIL` per item; exits non-zero on a `FAIL` |
 
-**Covered:** the sidecar's state in `/opt/pool-sidecar` (backend and hosts,
-cockpit circuits and labels, light configuration, temperature history, the
-LCD frame-shape ledger, fault candidates), its systemd unit and the DNS
-watchdog's, the Caddyfile with the cockpit password hash, and Caddy's local
-CA if you use one. Each file comes back with its owner and mode. The
-`tailscale serve` config and which units were enabled are recorded for
-reference.
+On the new system, run them **before the Homebridge UI restore**: Homebridge
+removes cached accessories whose plugin isn't loaded, so this plugin must be
+linked — and its sidecar running — by the time Homebridge's backup comes back.
 
-**Not covered:** Homebridge's own config, accessory cache and HomeKit pairing
-(use the Homebridge UI's Backup/Restore); the checkout (clone it); the venv
-(`sidecar/install.sh` rebuilds it); Tailscale itself, its ACL and key expiry
-(the admin console); and the pad, which is rebuilt from its own runbook.
+**The archive holds:** the sidecar's state in `/opt/pool-sidecar` (backend and
+hosts, cockpit circuits and labels, light configuration, temperature history,
+the LCD frame-shape ledger, fault candidates); the sidecar's systemd unit and
+the DNS watchdog's; the Caddyfile with the cockpit password hash; and Caddy's
+local CA, if you use one. Its manifest records the facts a rebuild needs — the
+old sidecar's user, whether a bridge token existed (never the token), tool
+versions — and, for reference, the `tailscale serve` config and which units
+were enabled. It holds secrets: keep it out of git, chat and cloud folders.
 
-Restore never replaces an existing file without `--force` — and then keeps
-the old one as `.pre-restore` — refuses any archive that would write outside
-the paths above, and `--dry-run` shows what it would do first.
+**It doesn't hold, and where that comes back from:**
 
-**The order of a rebuild matters.** In particular, link the plugin *before*
-restoring Homebridge's backup: Homebridge removes cached accessories whose
-plugin isn't loaded, and HomeKit takes their rooms, names and automations with
-them. The full sequence and its traps are in
-[`deploy/README-HOP.md`](deploy/README-HOP.md): its **New hop** section is
-copy-paste for a fresh card, `sudo deploy/hop-prereqs.sh` installs what this
-project needs from apt, and `sudo deploy/check-hop.sh` checks the result
-without changing anything.
+| Not in the archive | Comes back from |
+|---|---|
+| Homebridge's config, accessory cache and HomeKit pairing | the Homebridge UI's Backup/Restore |
+| The checkout | `git clone` |
+| The sidecar's venv, the plugin build | `deploy/install.sh` |
+| The cockpit's `tailscale serve` config | re-created by hand from what the archive recorded |
+| The pad Pi | its own runbook, [`deploy/README-PAD.md`](deploy/README-PAD.md) |
+
+Step by step, with this project's own Tailscale pieces:
+[`deploy/README-HOP.md`](deploy/README-HOP.md).
 
 ## For contributors
 

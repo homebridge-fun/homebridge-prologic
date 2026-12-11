@@ -31,22 +31,33 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   file backup can carry: `tailscale serve`, the ACL's reference to the hop, and
   node key expiry.
 
-- **A self-contained "New hop" section** in `deploy/README-HOP.md`, for a
-  machine runbook to point at: copy-paste steps for this project on a fresh
-  Trixie card, opening with what it assumes the machine runbook has done
-  (Trixie, old card off, SSH, home folder readable, Tailscale with MagicDNS,
-  Homebridge installed but not restored) and what it must come before (the
-  Homebridge UI restore — the accessory-purge trap). Machine-level steps moved
-  out; the Tailscale pieces only this project knows about (`tailscale serve`
-  for the cockpit, the ACL's reference to the hop) stayed in.
-- **`deploy/hop-prereqs.sh`** — installs git, python3-venv and stock Caddy from
-  its official apt repo. Safe to re-run; `--dry-run` previews.
-- **`deploy/check-hop.sh`** — read-only PASS / WARN / FAIL check that the
-  sidecar answers, the pad host resolves, the cockpit demands a password, the
-  plugin is linked, built and readable by the `homebridge` user (Trixie's
-  owner-only home folders), Node is 22 or 24, and the DNS watchdog is running.
-  A powered-down pad, an un-restored Homebridge and a missing `tailscale serve`
-  are WARN, not FAIL. Prints no secrets.
+- **The hop standard's five commands.** Every project on the Homebridge host
+  now backs up, restores and installs the same way (`HOP-STANDARD.md` in
+  bedjet-dynamic-control). For this one: `deploy/backup.sh`,
+  `deploy/prereqs.sh` (python3-venv and stock Caddy from its official apt
+  repo), `deploy/restore.sh`, `deploy/install.sh` and `deploy/check.sh`. All
+  run as greg, never with `sudo` in front, and call `sudo` themselves for what
+  needs it.
+  - `install.sh` is new: it reads what to install from the *restored* state —
+    the backend and pad host from `backend.json`, the old sidecar's user and
+    any bridge token from its unit — then installs the sidecar, the DNS
+    watchdog, Caddy, git hooks, and the plugin built and linked into
+    Homebridge. Safe to re-run as an upgrade. The bridge token travels through
+    the environment, never a command line, and is never printed
+    (`sidecar/install.sh` now accepts `RS485_BRIDGE_TOKEN` for this).
+  - `check.sh` is read-only: one `PASS` / `WARN` / `FAIL` line per item, exiting
+    non-zero on a `FAIL`. A powered-down pad, an un-restored Homebridge and a
+    missing `tailscale serve` are `WARN`s, not failures. It catches Trixie's
+    owner-only home folder (the `homebridge` user can't read the plugin) and an
+    unset or default cockpit password, and prints no secrets.
+  - The archive's manifest records the facts a rebuild needs — the old
+    sidecar's user, whether a bridge token existed (never the token), tool
+    versions — and `restore.sh` ends by printing the next command.
+- **`deploy/README-HOP.md`** is now this project's part of the hop runbook:
+  the backup on the old system, then the five commands on the new one,
+  opening with what it assumes the machine has done and what it must come
+  before — the Homebridge UI restore. The README's section is now *Backup and
+  restore*, as the standard asks.
 
 ### Fixed
 

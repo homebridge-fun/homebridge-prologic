@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Back up and restore homebridge-prologic's state on the HOP (everything not in git).
 
-  sudo deploy/backup.sh                          # -> ~/homebridge-prologic-backup-<date>.tar.gz
-  sudo deploy/restore.sh ARCHIVE --dry-run
-  sudo deploy/restore.sh ARCHIVE [--force]
+  deploy/backup.sh [--out DIR]          # -> ~/homebridge-prologic-backup-<YYYYMMDD-HHMM>.tar.gz
+  deploy/restore.sh ARCHIVE --dry-run
+  deploy/restore.sh ARCHIVE [--force]
+
+Run as greg, never with sudo in front (the hop standard, HOP-STANDARD.md in
+homebridge-fun/bedjet-dynamic-control): the wrappers elevate themselves.
 
 What it covers, on the Homebridge host only (the pad has its own runbook,
 deploy/README-PAD.md, and is rebuilt from it rather than restored):
@@ -23,12 +26,13 @@ Nothing else: the Homebridge config, accessory cache and HomeKit pairing are
 covered by the Homebridge UI's own backup; the checkout comes back with a
 clone; the venv is rebuilt by sidecar/install.sh. See README.md.
 
-The state lives in system folders owned by several users, so run both with
-sudo. Backup only reads -- it changes nothing on the live system -- and with
-sudo the archive is still written to, and owned by, the user who ran sudo.
+The state lives in system folders owned by several users, so the wrappers run
+this as root. Backup only reads -- it changes nothing on the live system -- and
+the archive is still written to, and owned by, the user who ran the wrapper.
+It refuses to write an archive with nothing in it.
 
-Restore is for a fresh install: after cloning the repo and installing the
-apt prerequisites (python3-venv, caddy), BEFORE sidecar/install.sh. It never
+Restore is for a fresh install: after deploy/prereqs.sh, BEFORE
+deploy/install.sh, and it ends by printing that next command. It never
 replaces a file that is already there unless --force, and then keeps the old
 one as <file>.pre-restore. A file whose owner does not exist yet (Caddy's,
 before Caddy is installed) is skipped and named, never left root-owned.
@@ -39,8 +43,11 @@ Caddy's CA key, so it is written owner-only (600). Keep it off GitHub and out
 of chat. Nothing printed shows a file's contents. Standard library only, so a
 fresh OS's python3 runs it -- no venv.
 
-Follows the same contract as the other projects on the Pi (see
-deploy/REIMAGE-HOP.md in homebridge-fun/bedjet-dynamic-control).
+The manifest records, besides each file's path, mode, owner and size, the
+non-secret facts a rebuild needs (`notes`): the old sidecar's user, whether a
+bridge token existed -- never the token -- and tool versions.
+
+Follows the hop standard every project on the Pi follows.
 """
 from __future__ import annotations
 
@@ -172,6 +179,31 @@ def _git_head() -> str:
         return "?"
 
 
+def _notes(root: pathlib.Path, taken: list, units_enabled: dict, meta: dict,
+           probe: bool) -> dict:
+    """Facts a rebuild needs that aren't files: never a secret's value."""
+    notes: dict = {"units_enabled": units_enabled,
+                   "tailscale_serve_recorded": "tailscale-serve.txt" in meta,
+                   "python": sys.version.split()[0]}
+    for m, data in taken:
+        if m["path"] == UNITS[0]:
+            user = re.search(rb"^User=(\S+)", data, re.M)
+            notes["sidecar_user"] = user.group(1).decode() if user else None
+            notes["bridge_token_present"] = bool(
+                re.search(rb"^Environment=RS485_BRIDGE_TOKEN=\S", data, re.M))
+        elif m["path"] == f"{SIDECAR_DIR}/backend.json":
+            try:
+                notes["backend"] = json.loads(data).get("backend")
+            except ValueError:
+                pass
+    if probe:
+        node = _probe(["/opt/homebridge/bin/node", "-v"]) or _probe(["node", "-v"])
+        caddy = _probe(["caddy", "version"])
+        notes["node"] = node.strip() if node else None
+        notes["caddy"] = caddy.split()[0] if caddy and caddy.split() else None
+    return notes
+
+
 def default_out() -> pathlib.Path:
     """The home of whoever ran sudo, not root's."""
     user = os.environ.get("SUDO_USER")
@@ -208,7 +240,7 @@ def backup(root: pathlib.Path, out_dir: pathlib.Path, stamp: str | None = None,
             not_taken.append({"path": rel, "reason": reason})
             continue
         owner, group = _owner(st)
-        taken.append(({"path": rel, "bytes": len(data), "mode": oct(stat.S_IMODE(st.st_mode)),
+        taken.append(({"path": rel, "size": len(data), "mode": oct(stat.S_IMODE(st.st_mode)),
                        "owner": owner, "group": group}, data))
 
     dirs = []
@@ -253,8 +285,9 @@ def backup(root: pathlib.Path, out_dir: pathlib.Path, stamp: str | None = None,
         "created": dt.datetime.now().isoformat(timespec="seconds"),
         "host": socket.gethostname(),
         "root": str(root),
-        "repo_commit": _git_head(),
+        "commit": _git_head(),
         "files": [m for m, _ in taken],
+        "notes": _notes(root, taken, units_enabled, meta, probe),
         "dirs": dirs,
         "not_taken": not_taken,
         "units_enabled": units_enabled,
@@ -281,7 +314,7 @@ def backup(root: pathlib.Path, out_dir: pathlib.Path, stamp: str | None = None,
 
     print(f"Backed up {len(taken)} file(s) from {root}:")
     for m, _ in taken:
-        print(f"   /{m['path']}  ({m['bytes']} bytes, {m['mode']}, {m['owner']}:{m['group']})")
+        print(f"   /{m['path']}  ({m['size']} bytes, {m['mode']}, {m['owner']}:{m['group']})")
     for n in not_taken:
         print(f"   NOT TAKEN /{n['path']}: {n['reason']}")
     if units_enabled:
@@ -390,13 +423,13 @@ def restore(archive: pathlib.Path, root: pathlib.Path, dry_run: bool = False,
     root_real = root.resolve()
     written = kept = 0
     skipped: list[str] = []
-    restored: list[str] = []
     with tarfile.open(archive, "r:gz") as tar:
         files, meta, manifest = _check(tar)
         recorded = {f["path"]: f for f in manifest["files"]}
         dirs = {d["path"]: d for d in manifest.get("dirs", [])}
         print(f"Archive from {manifest.get('host', '?')} at {manifest.get('created', '?')} "
-              f"(repo {manifest.get('repo_commit', '?')}): {len(files)} file(s).")
+              f"(repo {manifest.get('commit') or manifest.get('repo_commit', '?')}): "
+              f"{len(files)} file(s).")
         if not as_root and not dry_run:
             print("   note: not running as root - owners are not applied (use sudo for real restores)")
         for m, rel in sorted(files, key=lambda x: x[1]):
@@ -423,7 +456,6 @@ def restore(archive: pathlib.Path, root: pathlib.Path, dry_run: bool = False,
             print(f"   {verb}restore /{rel} ({m.size} bytes, {oct(mode)}, {owner}:{group})"
                   + (" replacing the existing file" if existed else ""))
             written += 1
-            restored.append(rel)
             if dry_run:
                 continue
             _make_dirs(root, str(pathlib.PurePosixPath(rel).parent), dirs, as_root)
@@ -451,43 +483,29 @@ def restore(archive: pathlib.Path, root: pathlib.Path, dry_run: bool = False,
         print(f"   SKIPPED {s}")
     print(f"{'Dry run: would restore' if dry_run else 'Restored'} {written} file(s); "
           f"{kept} kept, {len(skipped)} skipped.")
-    _next_steps(root, manifest, meta, restored, dry_run, archive)
+    _next_steps(manifest, meta, kept, dry_run, archive)
     return 3 if skipped else 0
 
 
-def _next_steps(root: pathlib.Path, manifest: dict, meta: dict, restored: list[str],
-                dry_run: bool, archive: pathlib.Path) -> None:
-    steps = []
-    unit = root / UNITS[0]
-    if UNITS[0] in restored and unit.exists() and not dry_run:
-        text = unit.read_text(errors="replace")
-        user = re.search(r"^User=(\S+)", text, re.M)
-        has_token = re.search(r"^Environment=RS485_BRIDGE_TOKEN=\S", text, re.M)
-        cmd = "sudo bash sidecar/install.sh --backend rs485bridge --rs485bridge-host <pad-host>"
-        if user:
-            cmd += f" --user {user.group(1)}"
-        steps.append(f"Reinstall the sidecar to match the old unit: {cmd}"
-                     + (" --rs485bridge-token <the token in the restored unit; not printed here>"
-                        if has_token else ""))
-    if any(r.startswith("etc/systemd/") for r in restored):
-        steps.append("sudo systemctl daemon-reload")
-        for u, state in manifest.get("units_enabled", {}).items():
-            if state == "enabled" and u in UNIT_NAMES and u != "pool-sidecar.service":
-                steps.append(f"sudo systemctl enable --now {u}   (was enabled on the old system)")
-    if CADDYFILE in restored or any(r.startswith(CADDY_CA) for r in restored):
-        steps.append("sudo systemctl reload caddy")
+def _next_steps(manifest: dict, meta: dict, kept: int, dry_run: bool,
+                archive: pathlib.Path) -> None:
+    """End with the next command (the hop standard). deploy/install.sh does the
+    rest -- the sidecar with the old unit's user and token, daemon-reload, the
+    DNS watchdog, Caddy -- so only what install.sh can't know is listed here."""
     if "tailscale-serve.txt" in meta:
-        steps.append("Re-create the old `tailscale serve` config (it lives in Tailscale's "
-                     "state, not on disk). View what it was with:\n"
-                     f"        tar -xOzf {archive} {PROJECT}/meta/tailscale-serve.txt")
+        print("Note: the old system had a `tailscale serve` config (the cockpit's remote "
+              "access). It lives in Tailscale's state, not on disk, so re-create it. "
+              f"See what it was with:\n   tar -xOzf {archive} {PROJECT}/meta/tailscale-serve.txt")
     not_taken = manifest.get("not_taken", [])
     if not_taken:
-        steps.append("The backup itself did not capture: "
-                     + ", ".join("/" + n["path"] for n in not_taken))
-    if steps:
-        print("Next:" if not dry_run else "Then:")
-        for s in steps:
-            print(f"   - {s}")
+        print("Note: the backup itself did not capture: "
+              + ", ".join("/" + n["path"] for n in not_taken))
+    if dry_run:
+        # The real run: with --force only if something is already there (on a
+        # fresh card, that is Caddy's default Caddyfile).
+        print(f"Next: deploy/restore.sh {archive}" + (" --force" if kept else ""))
+    else:
+        print("Next: deploy/install.sh")
 
 
 # ── cli ─────────────────────────────────────────────────────────────────────

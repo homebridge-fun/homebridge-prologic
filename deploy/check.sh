@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 #
-# check-hop.sh — prove homebridge-prologic is set up on the Homebridge host.
+# check.sh — prove homebridge-prologic is set up on the Homebridge host.
+# Hop standard (bedjet-dynamic-control deploy/HOP-STANDARD.md): run as greg,
+# never with sudo in front; it uses sudo itself for the two reads that need it.
 #
-#   sudo deploy/check-hop.sh
+#   deploy/check.sh
 #
 # Read-only: it changes nothing, and prints no file contents and no secrets.
-# Each line is PASS, WARN or FAIL; it exits non-zero if anything FAILs.
+# One line per item, PASS / WARN / FAIL with a reason; exits 0 when nothing
+# FAILs.
 #
 # WARN is for things that are fine for now or outside this host: the pad being
 # offline (it is, all winter), Homebridge not yet restored, `tailscale serve`
 # not yet re-created. FAIL means something on THIS host is wrong.
 #
-# Run it at the end of deploy/README-HOP.md's new-hop section, and again after
-# the Homebridge UI restore.
+# Run it after deploy/install.sh, and again after the Homebridge UI restore.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,10 +24,17 @@ CADDYFILE=/etc/caddy/Caddyfile
 HB_DIR=/var/lib/homebridge
 LINK="$HB_DIR/node_modules/homebridge-prologic"
 
-if [ "$EUID" -ne 0 ]; then
-  echo "Run with sudo: some checks read root-only files or act as the homebridge user." >&2
-  exit 1
-fi
+case "${1:-}" in
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+  "") ;;
+  *) echo "Unknown argument: $1 (deploy/check.sh takes none; see --help)" >&2; exit 2 ;;
+esac
+
+# Root only for what needs it: the Caddyfile is root:caddy 0640, and testing
+# access as the homebridge user needs sudo -u. Everything else runs as greg --
+# git refuses to read greg's checkout as root.
+SUDO=""
+[ "$EUID" -eq 0 ] || SUDO="sudo -n"
 
 pass=0 warn=0 fail=0
 ok()   { printf 'PASS  %s\n' "$1"; pass=$((pass + 1)); }
@@ -42,7 +51,7 @@ echo "== Sidecar"
 if systemctl is-active --quiet pool-sidecar 2>/dev/null; then
   ok "pool-sidecar is running"
 else
-  bad "pool-sidecar is not running (sudo journalctl -u pool-sidecar -n 30)"
+  bad "pool-sidecar is not running (deploy/install.sh; then sudo journalctl -u pool-sidecar -n 30)"
 fi
 
 port="$(sed -n 's/.*--api-port \([0-9][0-9]*\).*/\1/p' "$UNIT" 2>/dev/null | head -1)"
@@ -82,14 +91,14 @@ echo "== Cockpit (Caddy)"
 if systemctl is-active --quiet caddy 2>/dev/null; then
   ok "caddy is running"
 else
-  bad "caddy is not running (deploy/hop-prereqs.sh installs it)"
+  bad "caddy is not running (deploy/prereqs.sh installs it, deploy/install.sh starts it)"
 fi
-if [ ! -r "$CADDYFILE" ]; then
-  bad "$CADDYFILE is missing"
-elif grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE"; then
-  bad "the cockpit password was never set (deploy/set-cockpit-password.sh)"
-elif ! grep -q 'basic_auth' "$CADDYFILE"; then
-  bad "the Caddyfile has no basic_auth: is it still the package default? (restore it with deploy/restore.sh --force)"
+if ! $SUDO test -f "$CADDYFILE" 2>/dev/null; then
+  bad "$CADDYFILE is missing (deploy/prereqs.sh installs Caddy; deploy/restore.sh brings the file back)"
+elif $SUDO grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE" 2>/dev/null; then
+  bad "the cockpit password was never set (sudo deploy/set-cockpit-password.sh greg)"
+elif ! $SUDO grep -q 'basic_auth' "$CADDYFILE" 2>/dev/null; then
+  bad "the Caddyfile has no basic_auth: is it still the package default? (deploy/restore.sh ARCHIVE --force)"
 else
   code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || true)"
   case "$code" in
@@ -102,24 +111,24 @@ fi
 
 echo "== Plugin"
 if [ ! -L "$LINK" ]; then
-  bad "the plugin is not linked into Homebridge ($LINK)"
+  bad "the plugin is not linked into Homebridge (deploy/install.sh)"
 elif [ "$(readlink -f "$LINK")" != "$(readlink -f "$REPO")" ]; then
   bad "the plugin link points somewhere other than this checkout"
 else
   ok "the plugin is linked to this checkout"
 fi
 if [ ! -f "$REPO/dist/index.js" ]; then
-  bad "the plugin is not built (npm ci && npm run build)"
+  bad "the plugin is not built (deploy/install.sh)"
 elif [ -n "$(find "$REPO/src" -name '*.ts' -newer "$REPO/dist/index.js" 2>/dev/null | head -1)" ]; then
   note "the plugin build is older than its source (npm run build)"
 else
   ok "the plugin is built"
 fi
 if id homebridge >/dev/null 2>&1; then
-  if sudo -u homebridge test -r "$REPO/dist/index.js"; then
+  if sudo -n -u homebridge test -r "$REPO/dist/index.js" 2>/dev/null; then
     ok "the homebridge user can read the plugin"
   else
-    bad "the homebridge user cannot read the plugin: Trixie's owner-only home folders (chmod 755 the home folder)"
+    bad "the homebridge user cannot read the plugin: the home folder needs o+x (Trixie makes it owner-only)"
   fi
 else
   note "no homebridge user yet: Homebridge isn't installed (the machine runbook does that)"
@@ -143,11 +152,11 @@ if systemctl is-enabled --quiet pool-dnswatch.timer 2>/dev/null \
    && systemctl is-active --quiet pool-dnswatch.timer 2>/dev/null; then
   ok "the DNS watchdog timer is enabled and running"
 else
-  bad "the DNS watchdog timer is not running (sudo systemctl enable --now pool-dnswatch.timer)"
+  bad "the DNS watchdog timer is not running (deploy/install.sh)"
 fi
 if tailscale status >/dev/null 2>&1; then
   ok "Tailscale is up"
-  if tailscale serve status 2>/dev/null | grep -qv 'No serve config'; then
+  if $SUDO tailscale serve status 2>/dev/null | grep -qv 'No serve config'; then
     ok "tailscale serve is configured (the cockpit's remote access)"
   else
     note "tailscale serve is not configured: re-create the cockpit's remote access (README-HOP.md)"
@@ -158,7 +167,7 @@ fi
 if [ "$(git -C "$REPO" config core.hooksPath 2>/dev/null)" = "githooks" ]; then
   ok "git hooks are installed"
 else
-  note "git hooks are not installed (bash deploy/install-hooks.sh, as the checkout's owner)"
+  note "git hooks are not installed (deploy/install.sh)"
 fi
 
 echo
