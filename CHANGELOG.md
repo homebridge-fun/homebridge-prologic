@@ -3,7 +3,7 @@
 All notable releases of `homebridge-prologic` (Homebridge plugin + Python
 sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
-## Unreleased
+## 0.10.4 — Hop backup, restore and rebuild
 
 ### Added
 
@@ -23,14 +23,6 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   doesn't exist yet rather than leaving it root-owned. Nothing printed shows a
   file's contents. Standard library only, so it runs on a fresh OS without a
   venv. Follows the same contract as the other projects on the Pi.
-- **`deploy/README-HOP.md`** — what lives on the Homebridge host, and the
-  order a rebuild has to happen in. The order is not cosmetic: Homebridge
-  removes cached accessories whose plugin isn't loaded, so restoring its backup
-  before homebridge-prologic is linked would purge every pool accessory from
-  HomeKit, with their rooms, names and automations. Also covers the pieces no
-  file backup can carry: `tailscale serve`, the ACL's reference to the hop, and
-  node key expiry.
-
 - **The hop standard's five commands.** Every project on the Homebridge host
   now backs up, restores and installs the same way (`HOP-STANDARD.md` in
   bedjet-dynamic-control). For this one: `deploy/backup.sh`,
@@ -53,11 +45,16 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   - The archive's manifest records the facts a rebuild needs — the old
     sidecar's user, whether a bridge token existed (never the token), tool
     versions — and `restore.sh` ends by printing the next command.
-- **`deploy/README-HOP.md`** is now this project's part of the hop runbook:
-  the backup on the old system, then the five commands on the new one,
-  opening with what it assumes the machine has done and what it must come
-  before — the Homebridge UI restore. The README's section is now *Backup and
-  restore*, as the standard asks.
+- **`deploy/README-HOP.md`** is this project's part of the hop runbook: the
+  backup on the old system, then the five commands on the new one, opening with
+  what it assumes the machine has done and what it must come before. That order
+  is not cosmetic: Homebridge removes cached accessories whose plugin isn't
+  loaded, so restoring its backup before homebridge-prologic is linked would
+  purge every pool accessory from HomeKit, with their rooms, names and
+  automations. It also covers this project's own Tailscale pieces, which no file
+  backup can carry: `tailscale serve` for the cockpit, and the ACL's reference
+  to the hop. The README's section is now *Backup and restore*, as the standard
+  asks.
 
 ### Fixed
 
