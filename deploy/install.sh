@@ -116,16 +116,28 @@ echo "   pool-dnswatch.timer enabled"
 step "Caddy (cockpit front-end)"
 if ! command -v caddy >/dev/null; then
   echo "   WARN: Caddy isn't installed - deploy/prereqs.sh installs it"
-elif ! $SUDO grep -q 'basic_auth' "$CADDYFILE" 2>/dev/null \
-     || $SUDO grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE" 2>/dev/null; then
-  echo "   WARN: $CADDYFILE has no cockpit password yet. Restore the old one"
-  echo "         (deploy/restore.sh ARCHIVE --force) or set one (sudo deploy/set-cockpit-password.sh greg)."
 else
-  $SUDO caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 \
-    || die "$CADDYFILE does not validate: sudo caddy validate --config $CADDYFILE"
-  $SUDO systemctl enable caddy >/dev/null 2>&1 || true
-  $SUDO systemctl reload-or-restart caddy
-  echo "   caddy reloaded with the restored Caddyfile"
+  # The Caddyfile holds the cockpit password's bcrypt hash, so it belongs to
+  # root:caddy 0640 -- what set-cockpit-password.sh leaves, and readable by the
+  # caddy service through its group. Restore faithfully reproduces whatever the
+  # old system had, and the real hop's was 0644 root:root, readable by every
+  # local user; setting it here means that never survives a reinstall.
+  if [ -f "$CADDYFILE" ] && getent group caddy >/dev/null; then
+    $SUDO chown root:caddy "$CADDYFILE"
+    $SUDO chmod 640 "$CADDYFILE"
+    echo "   $CADDYFILE set to root:caddy 0640 (it holds the password hash)"
+  fi
+  if ! $SUDO grep -q 'basic_auth' "$CADDYFILE" 2>/dev/null \
+     || $SUDO grep -q 'REPLACE_WITH_YOUR_BCRYPT_HASH' "$CADDYFILE" 2>/dev/null; then
+    echo "   WARN: $CADDYFILE has no cockpit password yet. Restore the old one"
+    echo "         (deploy/restore.sh ARCHIVE --force) or set one (sudo deploy/set-cockpit-password.sh greg)."
+  else
+    $SUDO caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 \
+      || die "$CADDYFILE does not validate: sudo caddy validate --config $CADDYFILE"
+    $SUDO systemctl enable caddy >/dev/null 2>&1 || true
+    $SUDO systemctl reload-or-restart caddy
+    echo "   caddy reloaded with the restored Caddyfile"
+  fi
 fi
 
 # ── 4. git hooks ────────────────────────────────────────────────────────────
