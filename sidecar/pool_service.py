@@ -176,6 +176,34 @@ else:
 
 
 # ---------------------------------------------------------------------------
+# Werkzeug's access log: one line per HTTP request, at INFO, propagated to the
+# root handler and therefore into the journal. The cockpit polls, the
+# Homebridge plugin polls, and on the hop that came to ~33,000 journal lines a
+# day — second only to tailscaled, and a large part of why journald was
+# rotating 110MB daily and had reached 1.4GB.
+#
+# Moved rather than silenced: a request-by-request log is exactly what you
+# want when one is misbehaving, so it goes to the rotating debug file (bounded
+# at two hours by backupCount=1) and is kept off the root handler.
+#
+# propagate=False means this logger needs its own console handler, or
+# werkzeug's genuine warnings and errors — a failed bind, a handler that
+# raised — would be hidden rather than moved. Those are not per-request noise
+# and still belong in the journal.
+# ---------------------------------------------------------------------------
+_werkzeug_log = logging.getLogger('werkzeug')
+_werkzeug_log.setLevel(logging.INFO)
+_werkzeug_log.propagate = False
+if _debug_file_handler is not None:
+    _werkzeug_log.addHandler(_debug_file_handler)
+_werkzeug_console = logging.StreamHandler()
+_werkzeug_console.setLevel(logging.WARNING)
+_werkzeug_console.setFormatter(
+    logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s'))
+_werkzeug_log.addHandler(_werkzeug_console)
+
+
+# ---------------------------------------------------------------------------
 # Shared pool state
 # ---------------------------------------------------------------------------
 
