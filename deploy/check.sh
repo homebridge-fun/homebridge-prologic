@@ -20,13 +20,13 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIDECAR_DIR=/opt/pool-sidecar
 UNIT=/etc/systemd/system/pool-sidecar.service
-# Overridable only so the tests can point it at a temporary file.
+# Overridable only so the tests can point them at temporary files.
 CADDYFILE="${CHECK_CADDYFILE:-/etc/caddy/Caddyfile}"
-HB_DIR=/var/lib/homebridge
+HB_DIR="${CHECK_HB_DIR:-/var/lib/homebridge}"
 LINK="$HB_DIR/node_modules/homebridge-prologic"
 
 case "${1:-}" in
-  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
   "") ;;
   *) echo "Unknown argument: $1 (deploy/check.sh takes none; see --help)" >&2; exit 2 ;;
 esac
@@ -92,7 +92,22 @@ echo "== Cockpit (Caddy)"
 if systemctl is-active --quiet caddy 2>/dev/null; then
   ok "caddy is running"
 else
-  bad "caddy is not running (deploy/prereqs.sh installs it, deploy/install.sh starts it)"
+  # Caddy serves the cockpit on port 80. The Homebridge image enables nginx
+  # there, and whichever starts first wins. Names need root (ss -p).
+  held="$($SUDO ss -Hltnp 'sport = :80' 2>/dev/null | grep -o '"[^"]*",pid=' | cut -d'"' -f2 \
+          | grep -vx caddy | sort -u | paste -sd, -)"
+  if [ -n "$held" ]; then
+    bad "caddy is not running: port 80 is held by $held (the Homebridge image's nginx? sudo systemctl disable --now nginx)"
+  else
+    bad "caddy is not running (deploy/prereqs.sh installs it, deploy/install.sh starts it)"
+  fi
+fi
+if [ "$(systemctl show caddy -p LoadState --value 2>/dev/null)" = "loaded" ]; then
+  restart="$(systemctl show caddy -p Restart --value 2>/dev/null)"
+  case "$restart" in
+    ""|no) note "caddy isn't restarted if it fails, which leaves the cockpit down (deploy/install.sh adds the drop-in)" ;;
+    *)     ok "systemd restarts caddy if it fails (Restart=$restart)" ;;
+  esac
 fi
 # Existence and mode need no root (/etc/caddy is world-searchable); only reading
 # the contents does. Checking existence through sudo used to report a file that
@@ -136,6 +151,30 @@ elif [ "$(readlink -f "$LINK")" != "$(readlink -f "$REPO")" ]; then
 else
   ok "the plugin is linked to this checkout"
 fi
+# The link alone doesn't last: npm prunes whatever package.json doesn't record,
+# at the next plugin install, update, or Homebridge UI restore.
+recorded="$(python3 -I -c 'import json, os, sys
+hb, repo = sys.argv[1], sys.argv[2]
+try:
+    deps = json.load(open(os.path.join(hb, "package.json"))).get("dependencies") or {}
+except FileNotFoundError:
+    print("nofile"); sys.exit()
+except Exception:
+    print("unreadable"); sys.exit()
+spec = deps.get("homebridge-prologic") or ""
+if not spec:
+    print("absent")
+elif spec.startswith("file:") and os.path.realpath(os.path.join(hb, spec[5:])) == os.path.realpath(repo):
+    print("ok")
+else:
+    print("elsewhere")' "$HB_DIR" "$REPO" 2>/dev/null)"
+case "$recorded" in
+  ok)        ok "Homebridge's package.json records the plugin, so npm keeps it" ;;
+  absent)    bad "Homebridge's package.json doesn't record the plugin: the next npm run there removes it (deploy/install.sh)" ;;
+  elsewhere) bad "Homebridge's package.json takes homebridge-prologic from somewhere other than this checkout (deploy/install.sh)" ;;
+  nofile)    note "Homebridge has no package.json yet: is it installed? (the machine runbook does that)" ;;
+  *)         note "couldn't read Homebridge's package.json" ;;
+esac
 if [ ! -f "$REPO/dist/index.js" ]; then
   bad "the plugin is not built (deploy/install.sh)"
 elif [ -n "$(find "$REPO/src" -name '*.ts' -newer "$REPO/dist/index.js" 2>/dev/null | head -1)" ]; then
@@ -158,7 +197,7 @@ major="$("$node_bin" -v 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/')"
 case "$major" in
   22|24) ok "Node $major (what Homebridge runs the plugin on)" ;;
   "")    note "no Node found (Homebridge's apt package brings its own)" ;;
-  *)     bad "Node $major: the plugin needs 22 or 24" ;;
+  *)     bad "Node $major: the plugin needs 22 or 24 (sudo hb-service update-node 24)" ;;
 esac
 if [ -f "$HB_DIR/config.json" ] && grep -q '"platform"[[:space:]]*:[[:space:]]*"ProLogic"' "$HB_DIR/config.json"; then
   ok "Homebridge's config has the ProLogic platform"

@@ -200,12 +200,21 @@ sudo systemctl status pool-sidecar
 curl http://127.0.0.1:5757/status
 ```
 
-### 3. Link the plugin into Homebridge
+### 3. Install the plugin into Homebridge
+
+On the hop, `deploy/install.sh` does this. By hand, install the checkout
+with npm in Homebridge's storage folder, as the user that owns it, so it is
+recorded in that folder's `package.json`:
 
 ```bash
-npm link           # inside the homebridge-prologic checkout
-cd /path/to/homebridge && npm link homebridge-prologic
+cd /var/lib/homebridge
+sudo -u homebridge env PATH=/opt/homebridge/bin:/usr/bin:/bin \
+  npm --prefix /var/lib/homebridge install --install-links=false /path/to/homebridge-prologic
 ```
+
+Not `npm link` or a bare `ln -s`: npm removes anything `package.json` doesn't
+record the next time it runs there, which happens on any plugin install or
+update, and Homebridge then drops the plugin's accessories.
 
 (Once published to npm, this step becomes `npm install -g homebridge-prologic`
 or installing it through the Homebridge UI's plugin search.)
@@ -366,9 +375,9 @@ calls `sudo` itself for what needs it.
 | Command | Where | Does |
 |---|---|---|
 | `deploy/backup.sh [--out DIR]` | old system | Writes `~/homebridge-prologic-backup-<YYYYMMDD-HHMM>.tar.gz` (owner-only). Reads only; never overwrites an archive; refuses to write an empty one |
-| `deploy/prereqs.sh [--dry-run]` | new system | Installs python3-venv and stock Caddy from its official apt repo |
+| `deploy/prereqs.sh [--dry-run]` | new system | Installs python3-venv and stock Caddy from its official apt repo; stops, with the fix, if something else holds port 80 or Homebridge's Node isn't 22 or 24 |
 | `deploy/restore.sh ARCHIVE [--dry-run] [--force]` | new system | Puts every file back with its owner and mode; ends by printing the next command |
-| `deploy/install.sh` | new system | The sidecar (with the old service's user and any bridge token), the DNS watchdog, Caddy, git hooks, and the plugin built and linked into Homebridge. Safe to re-run as an upgrade |
+| `deploy/install.sh` | new system | The sidecar (with the old service's user and any bridge token), the DNS watchdog, Caddy, git hooks, and the plugin built and installed into Homebridge (recorded in its `package.json`). Safe to re-run as an upgrade |
 | `deploy/check.sh` | any time | Read-only `PASS` / `WARN` / `FAIL` per item; exits non-zero on a `FAIL` |
 
 On the new system, run them **before the Homebridge UI restore**: Homebridge

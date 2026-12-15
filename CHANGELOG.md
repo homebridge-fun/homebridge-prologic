@@ -33,7 +33,7 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
   - `install.sh` is new: it reads what to install from the *restored* state —
     the backend and pad host from `backend.json`, the old sidecar's user and
     any bridge token from its unit — then installs the sidecar, the DNS
-    watchdog, Caddy, git hooks, and the plugin built and linked into
+    watchdog, Caddy, git hooks, and the plugin built and installed into
     Homebridge. Safe to re-run as an upgrade. The bridge token travels through
     the environment, never a command line, and is never printed
     (`sidecar/install.sh` now accepts `RS485_BRIDGE_TOKEN` for this).
@@ -58,6 +58,37 @@ sidecar + web cockpit for a Hayward AquaPlus / ProLogic pool controller).
 
 ### Fixed
 
+- **The plugin's link into Homebridge didn't survive the next npm run there.**
+  `deploy/install.sh` made a bare symlink in `/var/lib/homebridge/node_modules`.
+  Homebridge's `package.json` didn't record it, and npm removes whatever that
+  file doesn't record. On the reimaged hop another plugin's install did exactly
+  that. The Homebridge UI restore runs npm for each plugin it reinstalls, just
+  before it restarts Homebridge, which then drops the accessories of a plugin
+  it can't load. `install.sh` now installs the checkout with npm, as the user
+  that owns Homebridge's folder, so `package.json` records it as a `file:` link
+  and later npm runs keep it. Reproduced against npm 10 and 11 before fixing:
+  the bare link was gone after one other install, and the recorded one survived
+  that, `npm install` and `npm update`. Not `hb-service add`, which the
+  cutover notes suggested: it rejects a path and installs `name@latest` from
+  the npm registry. `install.sh` also asks npm what that run would prune, and
+  stops, naming them, rather than remove another project's plugin.
+  `deploy/check.sh` now FAILs when `package.json` doesn't record the plugin or
+  takes it from anywhere but this checkout.
+- **Caddy wasn't restarted if it failed**, which left the cockpit down until
+  someone noticed. The old hop had a systemd drop-in made by hand, and nothing
+  recreated it. `install.sh` now writes
+  `/etc/systemd/system/caddy.service.d/restart.conf` (`Restart=on-failure`,
+  5 seconds), and `check.sh` WARNs when Caddy has no restart policy.
+- **Two things a fresh Homebridge image gets wrong for this project are caught
+  before install, with the fix.** The image (2.0.28, Trixie) enables nginx on
+  port 80, where Caddy serves the cockpit, so Caddy couldn't start. It also
+  ships Node 26, and the plugin needs 22 or 24. `deploy/prereqs.sh` now
+  checks port 80 before installing Caddy and names what holds it, and checks
+  Homebridge's Node. It changes neither, since both belong to the machine, and
+  stops with the command for each (`sudo systemctl disable --now nginx`,
+  `sudo hb-service update-node 24`). `install.sh`'s Node refusal and
+  `check.sh` name the same commands, and `check.sh` names whatever holds port
+  80 when Caddy isn't running.
 - **`deploy/install.sh` ran npm as the sidecar's user, not the checkout's
   owner.** It used one variable for both, and on the real hop they differ: the
   sidecar runs as `homebridge`, the checkout is greg's. Run as greg, as the hop

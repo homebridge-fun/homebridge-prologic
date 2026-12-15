@@ -13,12 +13,15 @@
 #     token from the restored unit (the token goes through the environment,
 #     never a command line, and is never printed)
 #   - the DNS watchdog unit and timer, enabled
-#   - Caddy reloaded with the restored Caddyfile
+#   - Caddy: a restart-on-failure drop-in, then reloaded with the restored
+#     Caddyfile
 #   - git hooks
-#   - the plugin: npm ci, build, and linked into Homebridge
+#   - the plugin: npm ci, build, and installed into Homebridge the way
+#     Homebridge installs plugins -- npm, recorded in its package.json -- so
+#     later npm runs there, the Homebridge UI restore's included, keep it
 #
 # It never restores Homebridge, never restarts it, and never touches another
-# project's files.
+# project's files: it stops if npm would remove another plugin.
 set -euo pipefail
 
 case "${1:-}" in
@@ -31,7 +34,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIDECAR_DIR=/opt/pool-sidecar
 UNIT=/etc/systemd/system/pool-sidecar.service
 CADDYFILE=/etc/caddy/Caddyfile
-HB_MODULES=/var/lib/homebridge/node_modules
+CADDY_DROPIN=/etc/systemd/system/caddy.service.d/restart.conf
+HB_DIR=/var/lib/homebridge
+HB_MODULES="$HB_DIR/node_modules"
 LINK="$HB_MODULES/homebridge-prologic"
 NODE_DIR=/opt/homebridge/bin
 
@@ -117,6 +122,15 @@ step "Caddy (cockpit front-end)"
 if ! command -v caddy >/dev/null; then
   echo "   WARN: Caddy isn't installed - deploy/prereqs.sh installs it"
 else
+  # systemd restarts Caddy if it fails, instead of leaving the cockpit down
+  # until someone notices. The old hop had this drop-in by hand, so nothing
+  # recreated it on the new one; same file name, so it replaces that copy.
+  $SUDO mkdir -p "$(dirname "$CADDY_DROPIN")"
+  printf '[Service]\nRestart=on-failure\nRestartSec=5s\n' | $SUDO tee "$CADDY_DROPIN" >/dev/null
+  $SUDO chmod 644 "$CADDY_DROPIN"
+  $SUDO systemctl daemon-reload
+  echo "   systemd restarts caddy if it fails ($CADDY_DROPIN)"
+
   # The Caddyfile holds the cockpit password's bcrypt hash, so it belongs to
   # root:caddy 0640 -- what set-cockpit-password.sh leaves, and readable by the
   # caddy service through its group. Restore faithfully reproduces whatever the
@@ -158,20 +172,49 @@ major="$(node -v 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/')"
 case "$major" in
   22|24) echo "   Node $major" ;;
   "")    die "no Node found (Homebridge's apt package puts it in $NODE_DIR)" ;;
-  *)     die "Node $major: the plugin needs 22 or 24" ;;
+  *)     die "Node $major: the plugin needs 22 or 24. Switch Homebridge's Node with: sudo hb-service update-node 24" ;;
 esac
 (cd "$REPO" && as_owner npm ci --no-audit --no-fund --loglevel=error && as_owner npm run -s build)
 echo "   built"
-$SUDO ln -sfn "$REPO" "$LINK"
 id homebridge >/dev/null 2>&1 || die "no homebridge user - is Homebridge installed? (the machine runbook does that)"
-if sudo -u homebridge test -r "$REPO/dist/index.js"; then
-  echo "   linked into Homebridge, and readable by the homebridge user"
-else
-  die "linked, but the homebridge user can't read $REPO - the home folder needs o+x (the machine runbook's chmod o+x ~)"
-fi
+# Before installing: npm runs as Homebridge's user below, and on an owner-only
+# home folder it fails with a bare EACCES instead of saying why.
+sudo -u homebridge test -r "$REPO/dist/index.js" \
+  || die "the homebridge user can't read $REPO - the home folder needs o+x (the machine runbook's chmod o+x ~)"
+
+# Installed the way Homebridge installs plugins: npm, in Homebridge's folder,
+# as the user that owns it. npm records it in package.json as a file:
+# dependency and links it to this checkout. Up to 0.10.3 this was a bare
+# symlink, which isn't in package.json, so the next npm run there pruned it:
+# another plugin's install did, on the reimaged hop, and the Homebridge UI
+# restore runs npm for each plugin it reinstalls, just before it restarts
+# Homebridge -- which then drops the accessories of a plugin it can't load.
+# (Neither touches package.json: the UI's backup leaves it out.)
+# --install-links=false keeps it a link to this checkout, never a copy.
+# Not `hb-service add`: it turns its argument into name@version and installs
+# that from the npm registry, and it rejects a path.
+hb_owner="$(stat -c %U "$HB_DIR")"
+hb_npm() { (cd "$HB_DIR" && sudo -u "$hb_owner" -H env PATH="$PATH" \
+              npm --prefix "$HB_DIR" "$@" --no-audit --no-fund --loglevel=error); }
+
+# That same npm run prunes everything else package.json doesn't record -- the
+# bug above with the roles swapped, removing another project's plugin. Ask npm
+# what it would remove first, and stop if it is anything but this plugin's
+# own old link.
+would_go="$(hb_npm prune --dry-run 2>/dev/null | sed -n 's/^remove \([^[:space:]]*\) .*/\1/p' \
+            | grep -vx 'homebridge-prologic' | paste -sd' ' - || true)"
+[ -z "$would_go" ] || die "installing would make npm remove what $HB_DIR/package.json doesn't record: $would_go
+  Homebridge loses a plugin it can't load, with its accessories, on its next restart.
+  Record each the way this script records its own (README-HOP.md), or remove it, then re-run."
+
+hb_npm install --install-links=false "$REPO" \
+  || die "npm couldn't install the plugin into $HB_DIR (its error is above)"
+[ "$(readlink -f "$LINK")" = "$(readlink -f "$REPO")" ] \
+  || die "npm ran, but $LINK doesn't lead to $REPO"
+echo "   installed into Homebridge (recorded in its package.json), readable by the homebridge user"
 
 echo
-if grep -q '"platform"[[:space:]]*:[[:space:]]*"ProLogic"' /var/lib/homebridge/config.json 2>/dev/null; then
+if grep -q '"platform"[[:space:]]*:[[:space:]]*"ProLogic"' "$HB_DIR/config.json" 2>/dev/null; then
   echo "Homebridge already has the ProLogic platform: it loads this build on its next restart"
   echo "(sudo systemctl restart homebridge)."
 fi
